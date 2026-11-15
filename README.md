@@ -1,6 +1,7 @@
 # Le dîner des philosophes en microservices
 
-Java 21 · Spring Boot 3.3.5 · Maven multi-modules. Support de soutenance : voir `RAPPORT.txt`.
+Java 21 · Spring Boot 3.3.5 · Maven multi-modules. 
+Support de soutenance : voir [RAPPORT.txt](./RAPPORT.txt).
 
     mvn -B verify                                   # build + tous les tests
     mvn -B -pl token-philosopher test               # un seul module
