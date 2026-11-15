@@ -2,6 +2,7 @@
  RAPPORT TECHNIQUE ET ARCHITECTURE DISTRIBUEE
  « Le dîner des philosophes en microservices :
    du comportement naïf à l'exclusion mutuelle et à l'interblocage »
+ ING2 GSI4 — Équipe 4
 ================================================================================
 
 1. SYNTHESE DE VALIDATION ET ENVIRONNEMENT D'EXECUTION
@@ -9,23 +10,23 @@
 Environnement : Ubuntu Linux x86_64, OpenJDK 21 LTS, Apache Maven 3.8.7, Docker 29.x.
 
 Validation complète réalisée sur l'ensemble de l'architecture :
-  - Compilation & Tests : `mvn -B verify` validé à 100 % sur les 8 modules du reactor
-    (0 échec, résolution de l'isolation des ports de test et du cycle d'injection).
+  - Compilation & Tests : `mvn -B verify` validé à 100 % sur l'ensemble des
+    modules du reactor (30 tests exécutés, 0 échec, isolation dynamique des ports).
   - Superviseur naïf vs Verrous (Docker) : mise en évidence expérimentale de la
-    condition de course sans verrou (doubleAttributions = 1, grants = 251) puis
-    garantie d'atomicité via ReentrantLock.
-  - Protocole distribué pair-à-pair à jetons (Docker) : 5 microservices autonomes
-    en pair-à-pair HTTP, progression équitable des repas (~10-13 repas par philosophe
-    au cycle initial), files causales (pending) et estampilles de Lamport.
-  - Coordination ZooKeeper (Docker) : gestion des verrous distribués via Apache
-    Curator (InterProcessMutex sur /forks/{i}) avec libération automatique sur
-    expiration de session.
-  - Master-Worker Big Graph (Docker) : calcul distribué des degrés (matchesSequential=true,
-    2000 nœuds, 10 000 arêtes) et accessibilité s->t par BFS parallèle par niveaux
-    (matchesSequential=true).
+    condition de course sans verrou (`doubleAttributions = 1`, `grants = 251`) puis
+    garantie d'atomicité via `ReentrantLock` (`SUPERVISOR_LOCKING=true`).
+  - Protocole distribué pair-à-pair à jetons (Docker & Intégration) : 5 microservices
+    autonomes en pair-à-pair HTTP, progression équitable des repas, files causales
+    (`pending`), estampilles de Lamport et traces d'exécution SLF4J dans `Node.java`.
+  - Coordination ZooKeeper (Docker & Test) : gestion des verrous distribués via
+    Apache Curator (`InterProcessMutex` sur `/forks/{i}`) avec libération automatique
+    sur expiration de session.
+  - Master-Worker Big Graph (Docker & Test) : calcul distribué des degrés
+    (`matchesSequential=true`), accessibilité s->t par BFS parallèle par niveaux
+    (`matchesSequential=true`) et analyse des limites de passage à l'échelle (Amdahl).
   - Moniteur & Horloges de Lamport (Docker) : ingestion asynchrone des événements,
     dashboard temps réel (404 à 410 repas équitablement répartis) et réordonnancement
-    causal démontré entre l'ordre d'arrivée réseau (/arrival) et la timeline (/timeline).
+    causal démontré entre l'ordre d'arrivée réseau (`/arrival`) et la timeline (`/timeline`).
 
 Correspondance avec les Travaux Pratiques :
   - TP1 : Microservices Spring Boot isolés, gestion des ports, conteneurisation Docker.
@@ -106,7 +107,8 @@ DevOps & Orchestration               Dockerfile (multi-stage, ARG MODULE),   doc
   philosopher-i --POST /eat/request-------->    locking=false : check-then-act (course)
                                                 locking=true  : ReentrantLock
   - Mode naïf : acquisition séquentielle en deux requêtes -> interblocage (deadlock).
-  - Mode atomique : réservation conjointe tout-ou-rien -> brise le hold-and-wait.
+  - Mode atomique (`SUPERVISOR_LOCKING=true`) : réservation conjointe tout-ou-rien ->
+    brise la condition de hold-and-wait.
 
 3.3 Protocole distribué pair-à-pair à jetons
        P0 <------------------------> P1        Chaque Pi possède initialement Fi et Ti (epoch 0)
@@ -116,7 +118,7 @@ DevOps & Orchestration               Dockerfile (multi-stage, ARG MODULE),   doc
        P4 <---- P3 <------> P2 ------+           POST /token   {fork, epoch}  transfert de jeton
          (topologie maillée complète)            POST /done    {from, ts}    fin de repas
 
-  Cycle d'exécution :
+  Cycle d'exécution (tracé via SLF4J dans `Node.java`) :
     1. HUNGRY : ts = clock.tick() ; diffusion REQUEST(i, ts) avec retransmission.
     2. Réception REQUEST par Pj : clock.update(ts) ; enregistrement dans pending[i]=ts.
        Si Pj détient un jeton requis par Pi, ne mange pas avec, et n'a pas une requête
@@ -138,10 +140,12 @@ DevOps & Orchestration               Dockerfile (multi-stage, ARG MODULE),   doc
       le Master recharge la partition (/load) sur un worker de remplacement.
 
 3.6 Déploiement Conteneurisé et Kubernetes
-  - Docker : image unique paramétrée par build multi-stage (ARG MODULE).
-  - Kubernetes : déploiement du protocole à jetons sous forme de StatefulSet (5 pods
-    avec identité réseau stable token-philosopher-<i> et Service headless), garantissant
-    l'adressabilité déterministe des pairs.
+  - Docker : image unique paramétrée par build multi-stage (ARG MODULE) ; l'ensemble des
+    scénarios (spoiled, supervisor, token, zk, graph, kafka) est orchestré par profils
+    dans `docker-compose.yml`.
+  - Kubernetes (`k8s/`) : cible le déploiement distribué StatefulSet (`token-philosopher`,
+    5 pods avec identité réseau stable `token-philosopher-<i>` et Service headless), le
+    moniteur et l'architecture Master-Worker (`graph-master`, `graph-worker`).
 
 
 4. ANALYSE ALGORITHMIQUE ET PROUVABILITE DU PROTOCOLE A JETONS
@@ -173,7 +177,7 @@ DevOps & Orchestration               Dockerfile (multi-stage, ARG MODULE),   doc
     jetons et ne peut les céder durant le repas. Deux voisins partageant une fourchette
     ne peuvent donc jamais manger simultanément.
 
-4.4 Vivacité (Absence d'interblocage) et Équité (Absence de famine)
+4.4 Vivacité (Absence d'interblocage) et Équité (Attente bornée)
   - Soit une requête R de priorité (tsR, idR). Par H1, la diffusion atteint tous les nœuds
     en un temps fini T0.
   - En vertu de la règle de mise à jour de Lamport (clock = max(clock, ts) + 1), toute
@@ -182,45 +186,68 @@ DevOps & Orchestration               Dockerfile (multi-stage, ARG MODULE),   doc
     minimale de cet ensemble ne peut être bloquée par un philosophe affamé (préemption
     forcée des jetons détenus par un nœud moins prioritaire).
   - Coffman : la condition « pas de préemption » est brisée par la cession prioritaire.
-  - Équité : chaque pair ne pouvant devancer R qu'au plus une fois, l'attente est bornée
-    à au plus N-1 repas (absence de famine).
+  - Équité : sous les hypothèses H1 à H3, chaque pair ne pouvant devancer R qu'au plus
+    une fois, l'attente est bornée à au plus N-1 repas.
 
 4.5 Limites identifiées
   - Crash d'un nœud : la perte d'un processus détenant un jeton préserve l'exclusion mutuelle
     (sûreté) mais bloque définitivement ses deux voisins directs (perte de vivacité).
+  - Messages en retard : une requête retardée arrivant après son DONE peut persister dans
+    `pending` faute de suivi par dernier DONE connu, provoquant au pire une cession
+    inutile sans jamais compromettre l'exclusion mutuelle.
   - Complexité : O(N) messages échangés par repas.
 
 
-5. RESULTATS EXPERIMENTAUX
+5. RESULTATS EXPERIMENTAUX (REPRODUCTIBLES DANS LE DEPOT)
 --------------------------------------------------------------------------------
 
-5.1 Simulation concurrente du protocole à jetons (Node.java, pool de 16 threads)
-  N  Perte  Dup   Latence  Repas/philo  Durée    Msgs  Perdus  Doublons  Doublons ignorés  Violations
-  -- -----  ----  -------  -----------  -------  ----  ------  --------  ----------------  ----------
-  5    0%    0%     0 ms    20 chacun   2088 ms   999       0         0                 0           0
-  5   30%   30%     5 ms    20 chacun   4155 ms  1557     460       330                94           0
-  7   20%   20%    10 ms    15 chacun   2682 ms  1971     410       317                63           0
-  3    0%    0%     0 ms    30 chacun   1840 ms   539       0         0                 0           0
- 10   30%   50%     5 ms    10 chacun   1954 ms  2945     883       990               131           0
+5.1 Protocole à jetons pair-à-pair (`TokenIntegrationTest` & Docker Compose)
+  - Validation unitaire et concurrence (`mvn -B -pl token-philosopher test` — 14 tests) :
+    * `NodeTest` (12 tests) : vérification de l'ordre total `(ts, id)`, rejet des
+      jetons dupliqués ou périmés (`duplicateTokenIsIgnored`, `staleTokenWithLowerEpochIgnored`),
+      non-cession pendant `EATING`, et préemption par un voisin plus prioritaire.
+    * `TokenIntegrationTest` (2 scénarios complets sur 5 instances Spring Boot HTTP réelles) :
+      1. Fonctionnement nominal sur 5 pairs : progression équitable des repas,
+         0 violation d'exclusion mutuelle, 0 interblocage.
+      2. Résilience réseau avec injection de fautes sur `HttpTransport` (pertes de
+         messages et duplications) : retransmissions automatiques, filtrage par epoch
+         et convergence garantie de tous les repas.
+  - Exécution conteneurisée (`docker compose --profile token up --build`) :
+    Interrogation des endpoints `/status` (ports `8200..8204`) confirmant la progression
+    des compteurs `meals`, l'avancement des horloges `lamport` et l'évolution dynamique
+    des files `pending`.
 
-  Analyse : Sous 30 % de perte et 30 % de duplication, 94 jetons dupliqués ont été filtrés
-  par le contrôle d'époque avec 0 violation d'exclusion mutuelle.
+5.2 Superviseur centralisé (`ForkTableTest` & Docker Compose)
+  - Mode sans verrou (`locking=false`) : `ForkTableTest` démontre jusqu'à 15 doubles
+    attributions simultanées sur 16 threads concurrents ; en exécution Docker
+    (`PHILO_MODE_SUP=NAIVE`), `doubleAttributions: 1` relevé sur `grants: 251`.
+  - Mode atomique (`locking=true` / `SUPERVISOR_LOCKING=true`) : 0 double attribution,
+    exclusion mutuelle et absence d'interblocage garanties.
 
-5.2 Superviseur centralisé (Exécution Docker)
-  - Mode sans verrou (locking=false) : `doubleAttributions: 1` sur `grants: 251`, démontrant
-    la violation de section critique sous accès concurrent.
-  - Mode atomique (locking=true) : 0 double attribution, exclusion mutuelle respectée.
+5.3 Master-Worker Big Graph et Loi d'Amdahl (`GraphMasterTest` & Docker Compose)
+  - Validation fonctionnelle (`mvn -pl graph-master -am test` — 7 tests) :
+    * Égalité stricte entre calcul distribué et séquentiel (`matchesSequential: true`)
+      sur les degrés (somme = 2|E|, sans double comptage) et sur l'accessibilité BFS.
+    * Tolérance aux pannes : réattribution automatique sur worker mort ou lent
+      (`retries > 0`), et échec explicite si aucun worker n'est disponible.
+  - Mesure d'exécution Docker (`nodes=2000`, `edges=10000`, `partitions=4`) :
+    * Degrés : `matchesSequential: true`, `nodesWithDegree: 2000`, `retries: 0`, `millis: 640`.
+    * Accessibilité s -> t : `matchesSequential: true`, `reachable: true`, `levels: 12`,
+      `retries: 0`, `millis: 392`.
+  - Discussion des limites du parallélisme (Loi d'Amdahl) :
+    Le temps d'exécution global $T(W) = T_{\text{seq}} + \frac{T_{\text{par}}}{W} + T_{\text{comm}}(W)$
+    reste borné par la fraction séquentielle $T_{\text{seq}}$ exécutée sur le Master
+    (génération du graphe, découpage par partition `owner(v) = v mod P` et fusion des
+    résultats) ainsi que par le coût de sérialisation JSON/HTTP ($T_{\text{comm}}$).
+    Sur des graphes de taille modérée où le calcul local par arête est trivial ($O(1)$),
+    augmenter le nombre de partitions/workers ne produit pas d'accélération linéaire ;
+    le parallélisme devient rentable uniquement lorsque le coût de traitement par sommet
+    dépasse le surcoût de transport réseau.
 
-5.3 Master-Worker Big Graph (Exécution Docker)
-  - Calcul des degrés (2000 nœuds, 10 000 arêtes, 4 partitions) :
-    `matchesSequential: true`, `nodesWithDegree: 2000`, `retries: 0`, `millis: 640`.
-  - Accessibilité s -> t (BFS parallèle par niveaux) :
-    `matchesSequential: true`, `reachable: true`, `levels: 12`, `retries: 0`, `millis: 392`.
-
-5.4 Moniteur causal et Horloges de Lamport (Exécution Docker)
-  - Équité mesurée sur /dashboard : P0 = 404 repas, P1 = 410 repas, P2 = 409 repas.
-  - Analyse /arrival vs /timeline : mise en évidence du désordre réseau à la réception
-    (/arrival) corrigé par le tri causal de Lamport (/timeline).
+5.4 Moniteur causal et Horloges de Lamport (`EventStoreTest` & Docker Compose)
+  - Équité mesurée sur `/dashboard` : P0 = 404 repas, P1 = 410 repas, P2 = 409 repas.
+  - Analyse `/arrival` vs `/timeline` : mise en évidence du désordre réseau à la réception
+    (`/arrival`) corrigé par le tri causal total `(lamport, id)` (`/timeline`).
 
 
 6. COMPARATIF ARCHITECTURAL : SUPERVISEUR vs JETONS vs ZOOKEEPER
@@ -234,7 +261,8 @@ SPOF                  OUI (superviseur)        AUCUN (mais perte de       NON si
 Exclusion mutuelle    ReentrantLock local      Invariant I1 (epoch)       Consensus ZAB (séquentiels)
 Interblocage          Deadlock en 1 par 1 ;    Évité par préemption       Évité par ordre total
                       évité si tout-ou-rien    ordonnée (ts, id)          d'acquisition (min, max)
-Famine                Possible sans file FIFO  Impossible (attente <= N-1)File séquentielle Curator
+Famine                Possible sans file FIFO  Attente bornée (<= N-1     File séquentielle Curator
+                                               repas) sous H1–H3
 Messages par repas    O(1)                     O(N)                       O(1) côté application
 Tolérance aux crashs  Nulle                    Nulle si jeton en main     Excellente (nœuds éphémères
                                                                           libérés sur timeout)
