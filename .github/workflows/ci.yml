@@ -31,6 +31,8 @@ jobs:
           - { module: graph-worker, port: 8301 }
     steps:
       - uses: actions/checkout@v4
+      - name: Normalize repository owner to lowercase
+        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         if: github.ref == 'refs/heads/main'
@@ -42,7 +44,7 @@ jobs:
             MODULE=${{ matrix.module }}
             PORT=${{ matrix.port }}
           push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/samiabarhili/philo-${{ matrix.module }}:latest
+          tags: ghcr.io/${{ env.OWNER_LC }}/philo-${{ matrix.module }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
   k8s-validate:
