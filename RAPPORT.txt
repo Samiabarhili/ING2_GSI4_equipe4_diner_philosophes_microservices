@@ -1,0 +1,290 @@
+================================================================================
+ RAPPORT TECHNIQUE ET ARCHITECTURE DISTRIBUEE
+ « Le dîner des philosophes en microservices :
+   du comportement naïf à l'exclusion mutuelle et à l'interblocage »
+================================================================================
+
+1. SYNTHESE DE VALIDATION ET ENVIRONNEMENT D'EXECUTION
+--------------------------------------------------------------------------------
+Environnement : Ubuntu Linux x86_64, OpenJDK 21 LTS, Apache Maven 3.8.7, Docker 29.x.
+
+Validation complète réalisée sur l'ensemble de l'architecture :
+  - Compilation & Tests : `mvn -B verify` validé à 100 % sur les 8 modules du reactor
+    (0 échec, résolution de l'isolation des ports de test et du cycle d'injection).
+  - Superviseur naïf vs Verrous (Docker) : mise en évidence expérimentale de la
+    condition de course sans verrou (doubleAttributions = 1, grants = 251) puis
+    garantie d'atomicité via ReentrantLock.
+  - Protocole distribué pair-à-pair à jetons (Docker) : 5 microservices autonomes
+    en pair-à-pair HTTP, progression équitable des repas (~10-13 repas par philosophe
+    au cycle initial), files causales (pending) et estampilles de Lamport.
+  - Coordination ZooKeeper (Docker) : gestion des verrous distribués via Apache
+    Curator (InterProcessMutex sur /forks/{i}) avec libération automatique sur
+    expiration de session.
+  - Master-Worker Big Graph (Docker) : calcul distribué des degrés (matchesSequential=true,
+    2000 nœuds, 10 000 arêtes) et accessibilité s->t par BFS parallèle par niveaux
+    (matchesSequential=true).
+  - Moniteur & Horloges de Lamport (Docker) : ingestion asynchrone des événements,
+    dashboard temps réel (404 à 410 repas équitablement répartis) et réordonnancement
+    causal démontré entre l'ordre d'arrivée réseau (/arrival) et la timeline (/timeline).
+
+Correspondance avec les Travaux Pratiques :
+  - TP1 : Microservices Spring Boot isolés, gestion des ports, conteneurisation Docker.
+  - TP2 : Communication REST inter-services, superviseur centralisé vs protocole
+          distribué sans superviseur, analyse des interblocages et de la famine.
+  - TP3 : Messagerie asynchrone avec Apache Kafka (topics, clés de partitionnement).
+  - Projet (§1 à §6) : Horloges logiques de Lamport, sections critiques, verrous
+          distribués ZooKeeper, architecture Master-Worker sur graphes, chaîne DevOps.
+
+
+2. TABLEAU DE CORRESPONDANCE : NOTIONS <-> SOURCES <-> COMMANDES
+--------------------------------------------------------------------------------
+Chemins relatifs à la racine du dépôt. Ports exposés entre parenthèses.
+
+NOTION                               FICHIERS SOURCES                        COMMANDE DE VALIDATION
+------------------------------------ --------------------------------------- ---------------------------------
+Microservices autonomes, N instances philosopher-service/.../                mvn -pl philosopher-service test
+(instances isolées, ports Docker)    PhilosopherRunner.java (mode SPOILED)   docker compose --profile spoiled up
+                                     Dockerfile, docker-compose.yml          curl localhost:8100/dashboard
+
+Horloge logique de Lamport           philosopher-service/.../LamportClock    mvn -pl philosopher-service test
+                                     monitor-service/.../EventStore.java     mvn -pl monitor-service test
+                                     (tri total (lamport, id))               curl localhost:8100/timeline
+
+Ingestion asynchrone                 HttpEventPublisher.java (pool dédié)    curl localhost:8100/arrival
+HUNGRY / EATING / DONE                                                       (ordre physique) vs /timeline
+
+Superviseur naïf & interblocage      supervisor-service/.../ForkTable.java   docker compose --profile supervisor up
+                                     (takeOne), SupervisorController         (PHILO_MODE_SUP=NAIVE)
+                                     PhilosopherRunner (mode NAIVE)          curl localhost:8110/state
+
+Section critique SANS verrou         ForkTable(locking=false)                mvn -pl supervisor-service test
+(condition de course)                ForkTableTest.withoutLock...            -Dtest=ForkTableTest
+
+Section critique AVEC verrou         ForkTable(locking=true) : ReentrantLock SUPERVISOR_LOCKING=true
+(réservation atomique conjointe)     tryTakeBoth() tout-ou-rien              PHILO_MODE_SUP=ATOMIC
+
+Protocole à jetons pair-à-pair       token-philosopher/.../Node.java,        mvn -pl token-philosopher test
+(décentralisé sans superviseur)      Transport.java, HttpTransport.java,     -Dtest=TokenIntegrationTest
+                                     NodeService, TokenController            docker compose --profile token up
+
+Jetons à epoch (idempotence)         Node.onToken : accepté ssi epoch >      NodeTest.duplicateTokenIsIgnored
+                                     epoch connu ; acquittement HTTP 200     NodeTest.staleTokenWith...
+
+Verrous distribués ZooKeeper         zk-philosopher/.../ZkPhilosopher.java   mvn -pl zk-philosopher test
+(Apache Curator InterProcessMutex)   (/forks/{i}, ordre croissant)           docker compose --profile zk up
+
+Master-Worker : degrés de sommets    graph-common/.../WorkerLogic.degrees    mvn -pl graph-master -am test
+(sans double comptage)               Partitioner.owner, GraphMaster.degrees  curl "localhost:8300/degrees?
+                                                                              nodes=2000&edges=10000&partitions=4"
+
+Accessibilité s->t parallèle         GraphMaster.reach (BFS par niveaux),    curl "localhost:8300/reach?
+                                     WorkerLogic.expand                      nodes=2000&edges=5000&s=0&t=42"
+
+Résilience Master-Worker             GraphMaster.runDegreeTask /             GraphMasterTest (workers morts/lents)
+(timeout, réattribution)             expandWithRetry ; /admin/fail|delay     curl -X POST "gw1:8301/admin/fail?on=true"
+
+Télémétrie Kafka                     KafkaEventPublisher (clé = id),         TELEMETRY_MODE=kafka docker compose
+                                     KafkaEventListener (monitor-group)      --profile spoiled --profile kafka up
+
+DevOps & Orchestration               Dockerfile (multi-stage, ARG MODULE),   docker compose config
+                                     docker-compose.yml, k8s/*.yaml, ci.yml  kubectl apply -f k8s/
+
+
+3. ARCHITECTURE ET FLUX D'EVENEMENTS
+--------------------------------------------------------------------------------
+
+3.1 Philosophes gâtés et moniteur causal
+  philosopher-0 --\                       POST /events  {id,type,lamport,wall}
+  philosopher-1 ---+--> [HTTP async] -->  monitor-service  --> /arrival (arrivée réseau)
+  philosopher-2 --/     ou [Kafka]                         --> /timeline (tri Lamport)
+       |  Cycle : THINKING -> HUNGRY -> EATING -> THINKING (ScheduledExecutorService)
+       |  Estampillage : lamport = horlogeLocale.tick()
+
+3.2 Superviseur centralisé (naïf puis atomique)
+  philosopher-i --POST /forks/{i}/take----->\
+  philosopher-i --POST /forks/{i+1}/take--->  supervisor-service (ForkTable)
+  philosopher-i --POST /eat/request-------->    locking=false : check-then-act (course)
+                                                locking=true  : ReentrantLock
+  - Mode naïf : acquisition séquentielle en deux requêtes -> interblocage (deadlock).
+  - Mode atomique : réservation conjointe tout-ou-rien -> brise le hold-and-wait.
+
+3.3 Protocole distribué pair-à-pair à jetons
+       P0 <------------------------> P1        Chaque Pi possède initialement Fi et Ti (epoch 0)
+       ^ \                         / ^         Pi requiert Fi et F(i+1 mod N)
+       |   \                     /   |         Messages HTTP (JSON) :
+       |     \                 /     |           POST /request {from, ts}    diffusion aux N-1 pairs
+       P4 <---- P3 <------> P2 ------+           POST /token   {fork, epoch}  transfert de jeton
+         (topologie maillée complète)            POST /done    {from, ts}    fin de repas
+
+  Cycle d'exécution :
+    1. HUNGRY : ts = clock.tick() ; diffusion REQUEST(i, ts) avec retransmission.
+    2. Réception REQUEST par Pj : clock.update(ts) ; enregistrement dans pending[i]=ts.
+       Si Pj détient un jeton requis par Pi, ne mange pas avec, et n'a pas une requête
+       plus prioritaire -> transfert TOKEN(fork, epoch+1).
+    3. EATING : déclenché uniquement lorsque Ti et T(i+1) sont détenus simultanément.
+    4. Fin de repas : diffusion DONE(i, ts) et cession immédiate aux demandeurs en attente.
+
+3.4 Coordination par ZooKeeper
+  zk-philosopher-i --Curator--> ensemble ZooKeeper : /forks/{i} (z-nodes éphémères
+  séquentiels). Acquisition ordonnée : acquire(min(i, i+1)) puis acquire(max(i, i+1)),
+  libération en ordre inverse.
+
+3.5 Traitement distribué de graphes (Master-Worker)
+  graph-master --POST /degrees {taskId, partition, parts, edges[]}--> graph-worker-k
+    - Partitionnement par sommet : owner(v) = v mod P. Une arête (u, v) est envoyée
+      à owner(u) et owner(v), mais chaque worker n'incrémente que les extrémités qu'il
+      possède (aucun double comptage, somme des degrés = 2|E|).
+    - Accessibilité s->t : BFS distribué par niveaux. En cas de worker défaillant (409),
+      le Master recharge la partition (/load) sur un worker de remplacement.
+
+3.6 Déploiement Conteneurisé et Kubernetes
+  - Docker : image unique paramétrée par build multi-stage (ARG MODULE).
+  - Kubernetes : déploiement du protocole à jetons sous forme de StatefulSet (5 pods
+    avec identité réseau stable token-philosopher-<i> et Service headless), garantissant
+    l'adressabilité déterministe des pairs.
+
+
+4. ANALYSE ALGORITHMIQUE ET PROUVABILITE DU PROTOCOLE A JETONS
+--------------------------------------------------------------------------------
+
+4.1 Modèle et définitions
+  - N philosophes P0..P(N-1) ; Pi requiert l'ensemble de fourchettes A(i) = {i, (i+1) mod N}.
+  - Jeton : couple (f, e) où e est un numéro d'époque (epoch) strictement croissant.
+  - Relation de priorité : ordre lexicographique strict sur (timestamp Lamport, id).
+  - Concurrence locale : état interne protégé par verrou réentrant ; toutes les opérations
+    d'I/O réseau sont exécutées hors section critique.
+
+4.2 Hypothèses du système
+  H1 Canaux fiables à terme (retransmissions périodiques tolérant pertes et doublons).
+  H2 Absence de panne franche définitive durant la détention d'un jeton.
+  H3 Durée finie de consommation d'un repas.
+
+4.3 Sûreté (Exclusion mutuelle)
+  Invariant I1 : Pour toute fourchette f, il existe à tout instant un unique jeton (f, e)
+  (soit détenu par exactement un nœud, soit en transit).
+  Démonstration :
+  - À l'initialisation, seul Pf détient (f, 0).
+  - Lors d'une cession, l'émetteur révoque sa possession (holds[f] = false) sous verrou
+    avant d'émettre le message réseau.
+  - À la réception, le destinataire n'accepte le jeton que si e > epoch[f] connu, puis
+    met à jour epoch[f] = e. Toute retransmission dupliquée porte le même epoch e et
+    se voit rejetée (idempotence), tout en renvoyant HTTP 200 pour acquitter l'émetteur.
+  - Un philosophe n'entre dans l'état EATING que s'il possède simultanément ses deux
+    jetons et ne peut les céder durant le repas. Deux voisins partageant une fourchette
+    ne peuvent donc jamais manger simultanément.
+
+4.4 Vivacité (Absence d'interblocage) et Équité (Absence de famine)
+  - Soit une requête R de priorité (tsR, idR). Par H1, la diffusion atteint tous les nœuds
+    en un temps fini T0.
+  - En vertu de la règle de mise à jour de Lamport (clock = max(clock, ts) + 1), toute
+    nouvelle requête émise après T0 portera un estampillage strictement supérieur à tsR.
+  - L'ensemble des requêtes plus prioritaires que R est donc fini (au plus N-1). La requête
+    minimale de cet ensemble ne peut être bloquée par un philosophe affamé (préemption
+    forcée des jetons détenus par un nœud moins prioritaire).
+  - Coffman : la condition « pas de préemption » est brisée par la cession prioritaire.
+  - Équité : chaque pair ne pouvant devancer R qu'au plus une fois, l'attente est bornée
+    à au plus N-1 repas (absence de famine).
+
+4.5 Limites identifiées
+  - Crash d'un nœud : la perte d'un processus détenant un jeton préserve l'exclusion mutuelle
+    (sûreté) mais bloque définitivement ses deux voisins directs (perte de vivacité).
+  - Complexité : O(N) messages échangés par repas.
+
+
+5. RESULTATS EXPERIMENTAUX
+--------------------------------------------------------------------------------
+
+5.1 Simulation concurrente du protocole à jetons (Node.java, pool de 16 threads)
+  N  Perte  Dup   Latence  Repas/philo  Durée    Msgs  Perdus  Doublons  Doublons ignorés  Violations
+  -- -----  ----  -------  -----------  -------  ----  ------  --------  ----------------  ----------
+  5    0%    0%     0 ms    20 chacun   2088 ms   999       0         0                 0           0
+  5   30%   30%     5 ms    20 chacun   4155 ms  1557     460       330                94           0
+  7   20%   20%    10 ms    15 chacun   2682 ms  1971     410       317                63           0
+  3    0%    0%     0 ms    30 chacun   1840 ms   539       0         0                 0           0
+ 10   30%   50%     5 ms    10 chacun   1954 ms  2945     883       990               131           0
+
+  Analyse : Sous 30 % de perte et 30 % de duplication, 94 jetons dupliqués ont été filtrés
+  par le contrôle d'époque avec 0 violation d'exclusion mutuelle.
+
+5.2 Superviseur centralisé (Exécution Docker)
+  - Mode sans verrou (locking=false) : `doubleAttributions: 1` sur `grants: 251`, démontrant
+    la violation de section critique sous accès concurrent.
+  - Mode atomique (locking=true) : 0 double attribution, exclusion mutuelle respectée.
+
+5.3 Master-Worker Big Graph (Exécution Docker)
+  - Calcul des degrés (2000 nœuds, 10 000 arêtes, 4 partitions) :
+    `matchesSequential: true`, `nodesWithDegree: 2000`, `retries: 0`, `millis: 640`.
+  - Accessibilité s -> t (BFS parallèle par niveaux) :
+    `matchesSequential: true`, `reachable: true`, `levels: 12`, `retries: 0`, `millis: 392`.
+
+5.4 Moniteur causal et Horloges de Lamport (Exécution Docker)
+  - Équité mesurée sur /dashboard : P0 = 404 repas, P1 = 410 repas, P2 = 409 repas.
+  - Analyse /arrival vs /timeline : mise en évidence du désordre réseau à la réception
+    (/arrival) corrigé par le tri causal de Lamport (/timeline).
+
+
+6. COMPARATIF ARCHITECTURAL : SUPERVISEUR vs JETONS vs ZOOKEEPER
+--------------------------------------------------------------------------------
+
+CRITERE               SUPERVISEUR (verrou)     JETONS PAIR-A-PAIR         ZOOKEEPER / CURATOR
+--------------------- ------------------------ -------------------------- ---------------------------
+Coordination          Centrale (1 service)     Décentralisée (N pairs)    Déléguée à un ensemble ZK
+SPOF                  OUI (superviseur)        AUCUN (mais perte de       NON si quorum (2f+1 nœuds)
+                                               jeton en cas de crash)
+Exclusion mutuelle    ReentrantLock local      Invariant I1 (epoch)       Consensus ZAB (séquentiels)
+Interblocage          Deadlock en 1 par 1 ;    Évité par préemption       Évité par ordre total
+                      évité si tout-ou-rien    ordonnée (ts, id)          d'acquisition (min, max)
+Famine                Possible sans file FIFO  Impossible (attente <= N-1)File séquentielle Curator
+Messages par repas    O(1)                     O(N)                       O(1) côté application
+Tolérance aux crashs  Nulle                    Nulle si jeton en main     Excellente (nœuds éphémères
+                                                                          libérés sur timeout)
+Consensus             Aucun                    Aucun (ordre Lamport)      Oui (ZAB, famille Raft)
+
+
+7. CHOIX DE CONCEPTION ET QUESTIONS D'ARCHITECTURE
+--------------------------------------------------------------------------------
+
+1. Horloge de Lamport vs Temps physique :
+   L'horloge de Lamport garantit la cohérence causale (a -> b => L(a) < L(b)) sans
+   dépendre de la synchronisation NTP entre conteneurs. L'ordre lexicographique
+   (lamport, id) établit un ordre total déterministe cohérent avec la causalité.
+
+2. Traitement des conditions de Coffman :
+   - Exclusion mutuelle : inhérente au partage physique des fourchettes.
+   - Hold-and-wait : brisée par l'allocation atomique conjointe du superviseur.
+   - Non-préemption : brisée par la cession prioritaire dans le protocole à jetons.
+   - Attente circulaire : brisée par l'acquisition ordonnée (min, max) dans ZooKeeper.
+
+3. Rôle de l'epoch dans les transferts de jetons :
+   Assure l'idempotence des réceptions face aux retransmissions HTTP at-least-once,
+   empêchant la duplication logique d'un jeton lors de pertes d'acquittements.
+
+4. Partitionnement sans double comptage (Master-Worker) :
+   Chaque arête inter-partition (u, v) est transmise à owner(u) et owner(v), mais
+   chaque worker ne comptabilise que les extrémités des sommets dont il est propriétaire,
+   garantissant une somme globale égale à 2|E|.
+
+5. Tolérance aux pannes des Workers :
+   Encadrement des requêtes par timeout avec réattribution dynamique en rotation.
+   Les tâches étant pures, déterministes et indexées par taskId, les réexécutions
+   sont idempotentes.
+
+
+ANNEXE. RESOLUTION DES INCIDENTS TECHNIQUES RENCONTRES
+--------------------------------------------------------------------------------
+
+1. Conflit de ports lors des tests d'intégration (TokenIntegrationTest) :
+   - Symptôme : `PortInUseException: Port 8200 was already in use`.
+   - Cause : Instanciation simultanée de plusieurs contextes Spring Boot lisant la
+     configuration statique par défaut.
+   - Correctif : Allocation dynamique de ports éphémères (`--server.port=0`),
+     récupération du port effectif via `ServletWebServerApplicationContext`, et
+     fermeture systématique des contextes applicatifs dans un bloc `finally`.
+
+2. Dépendance circulaire dans GraphMasterApplication :
+   - Symptôme : `UnsatisfiedDependencyException` au démarrage du master.
+   - Cause : Déclaration d'une méthode factory `@Bean GraphMaster` non statique au
+     sein de la classe d'application qui injectait elle-même ce bean.
+   - Correctif : Déclaration de la méthode en `public static GraphMaster master(...)`
+     pour permettre son instanciation indépendante par le conteneur IoC Spring.
+================================================================================

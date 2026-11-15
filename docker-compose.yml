@@ -1,0 +1,242 @@
+# docker-compose.yml : un profil par scenario.  Exemples :
+#   docker compose --profile spoiled up --build        (TP1 : philosophes gates + moniteur)
+#   docker compose --profile supervisor up --build     (superviseur naif : PHILO_MODE_SUP=NAIVE|ATOMIC, SUPERVISOR_LOCKING=true|false)
+#   docker compose --profile token up --build          (protocole a jetons, 5 pairs)
+#   docker compose --profile zk up --build             (verrous ZooKeeper/Curator)
+#   docker compose --profile graph up --build          (Master-Worker)
+#   TELEMETRY_MODE=kafka docker compose --profile spoiled --profile kafka up --build   (telemetrie via Kafka)
+name: philosophes
+services:
+  monitor:
+    build: {context: ., args: {MODULE: monitor-service, PORT: "8100"}}
+    image: philo/monitor-service:latest
+    profiles: [spoiled, supervisor, kafka]
+    environment:
+      TELEMETRY_MODE: "${TELEMETRY_MODE:-http}"
+      KAFKA_BOOTSTRAP: "kafka:9092"
+    ports: ["8100:8100"]
+  kafka:
+    image: apache/kafka:3.8.0
+    profiles: [kafka]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    ports: ["9092:9092"]
+  spoiled0:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [spoiled]
+    environment:
+      PHILO_ID: "0"
+      PHILO_N: "3"
+      PHILO_MODE: "SPOILED"
+      MONITOR_URL: "http://monitor:8100"
+      TELEMETRY_MODE: "${TELEMETRY_MODE:-http}"
+      KAFKA_BOOTSTRAP: "kafka:9092"
+  spoiled1:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [spoiled]
+    environment:
+      PHILO_ID: "1"
+      PHILO_N: "3"
+      PHILO_MODE: "SPOILED"
+      MONITOR_URL: "http://monitor:8100"
+      TELEMETRY_MODE: "${TELEMETRY_MODE:-http}"
+      KAFKA_BOOTSTRAP: "kafka:9092"
+  spoiled2:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [spoiled]
+    environment:
+      PHILO_ID: "2"
+      PHILO_N: "3"
+      PHILO_MODE: "SPOILED"
+      MONITOR_URL: "http://monitor:8100"
+      TELEMETRY_MODE: "${TELEMETRY_MODE:-http}"
+      KAFKA_BOOTSTRAP: "kafka:9092"
+  supervisor:
+    build: {context: ., args: {MODULE: supervisor-service, PORT: "8110"}}
+    image: philo/supervisor-service:latest
+    profiles: [supervisor]
+    environment:
+      SUPERVISOR_LOCKING: "${SUPERVISOR_LOCKING:-false}"
+    ports: ["8110:8110"]
+  sp0:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [supervisor]
+    environment:
+      PHILO_ID: "0"
+      PHILO_N: "5"
+      PHILO_MODE: "${PHILO_MODE_SUP:-NAIVE}"
+      MONITOR_URL: "http://monitor:8100"
+      SUPERVISOR_URL: "http://supervisor:8110"
+  sp1:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [supervisor]
+    environment:
+      PHILO_ID: "1"
+      PHILO_N: "5"
+      PHILO_MODE: "${PHILO_MODE_SUP:-NAIVE}"
+      MONITOR_URL: "http://monitor:8100"
+      SUPERVISOR_URL: "http://supervisor:8110"
+  sp2:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [supervisor]
+    environment:
+      PHILO_ID: "2"
+      PHILO_N: "5"
+      PHILO_MODE: "${PHILO_MODE_SUP:-NAIVE}"
+      MONITOR_URL: "http://monitor:8100"
+      SUPERVISOR_URL: "http://supervisor:8110"
+  sp3:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [supervisor]
+    environment:
+      PHILO_ID: "3"
+      PHILO_N: "5"
+      PHILO_MODE: "${PHILO_MODE_SUP:-NAIVE}"
+      MONITOR_URL: "http://monitor:8100"
+      SUPERVISOR_URL: "http://supervisor:8110"
+  sp4:
+    build: {context: ., args: {MODULE: philosopher-service, PORT: "8001"}}
+    image: philo/philosopher-service:latest
+    profiles: [supervisor]
+    environment:
+      PHILO_ID: "4"
+      PHILO_N: "5"
+      PHILO_MODE: "${PHILO_MODE_SUP:-NAIVE}"
+      MONITOR_URL: "http://monitor:8100"
+      SUPERVISOR_URL: "http://supervisor:8110"
+  tp0:
+    build: {context: ., args: {MODULE: token-philosopher, PORT: "8200"}}
+    image: philo/token-philosopher:latest
+    profiles: [token]
+    environment:
+      TOKEN_ID: "0"
+      TOKEN_N: "5"
+      TOKEN_PEER_TEMPLATE: "http://tp%d:8200"
+    ports: ["8200:8200"]
+  tp1:
+    build: {context: ., args: {MODULE: token-philosopher, PORT: "8200"}}
+    image: philo/token-philosopher:latest
+    profiles: [token]
+    environment:
+      TOKEN_ID: "1"
+      TOKEN_N: "5"
+      TOKEN_PEER_TEMPLATE: "http://tp%d:8200"
+    ports: ["8201:8200"]
+  tp2:
+    build: {context: ., args: {MODULE: token-philosopher, PORT: "8200"}}
+    image: philo/token-philosopher:latest
+    profiles: [token]
+    environment:
+      TOKEN_ID: "2"
+      TOKEN_N: "5"
+      TOKEN_PEER_TEMPLATE: "http://tp%d:8200"
+    ports: ["8202:8200"]
+  tp3:
+    build: {context: ., args: {MODULE: token-philosopher, PORT: "8200"}}
+    image: philo/token-philosopher:latest
+    profiles: [token]
+    environment:
+      TOKEN_ID: "3"
+      TOKEN_N: "5"
+      TOKEN_PEER_TEMPLATE: "http://tp%d:8200"
+    ports: ["8203:8200"]
+  tp4:
+    build: {context: ., args: {MODULE: token-philosopher, PORT: "8200"}}
+    image: philo/token-philosopher:latest
+    profiles: [token]
+    environment:
+      TOKEN_ID: "4"
+      TOKEN_N: "5"
+      TOKEN_PEER_TEMPLATE: "http://tp%d:8200"
+    ports: ["8204:8200"]
+  zookeeper:
+    image: zookeeper:3.9
+    profiles: [zk]
+    ports: ["2181:2181"]
+  zp0:
+    build: {context: ., args: {MODULE: zk-philosopher, PORT: "8400"}}
+    image: philo/zk-philosopher:latest
+    profiles: [zk]
+    environment:
+      PHILO_ID: "0"
+      PHILO_N: "5"
+      ZK_CONNECT: "zookeeper:2181"
+    ports: ["8400:8400"]
+    depends_on: [zookeeper]
+  zp1:
+    build: {context: ., args: {MODULE: zk-philosopher, PORT: "8400"}}
+    image: philo/zk-philosopher:latest
+    profiles: [zk]
+    environment:
+      PHILO_ID: "1"
+      PHILO_N: "5"
+      ZK_CONNECT: "zookeeper:2181"
+    ports: ["8401:8400"]
+    depends_on: [zookeeper]
+  zp2:
+    build: {context: ., args: {MODULE: zk-philosopher, PORT: "8400"}}
+    image: philo/zk-philosopher:latest
+    profiles: [zk]
+    environment:
+      PHILO_ID: "2"
+      PHILO_N: "5"
+      ZK_CONNECT: "zookeeper:2181"
+    ports: ["8402:8400"]
+    depends_on: [zookeeper]
+  zp3:
+    build: {context: ., args: {MODULE: zk-philosopher, PORT: "8400"}}
+    image: philo/zk-philosopher:latest
+    profiles: [zk]
+    environment:
+      PHILO_ID: "3"
+      PHILO_N: "5"
+      ZK_CONNECT: "zookeeper:2181"
+    ports: ["8403:8400"]
+    depends_on: [zookeeper]
+  zp4:
+    build: {context: ., args: {MODULE: zk-philosopher, PORT: "8400"}}
+    image: philo/zk-philosopher:latest
+    profiles: [zk]
+    environment:
+      PHILO_ID: "4"
+      PHILO_N: "5"
+      ZK_CONNECT: "zookeeper:2181"
+    ports: ["8404:8400"]
+    depends_on: [zookeeper]
+  gw1:
+    build: {context: ., args: {MODULE: graph-worker, PORT: "8301"}}
+    image: philo/graph-worker:latest
+    profiles: [graph]
+  gw2:
+    build: {context: ., args: {MODULE: graph-worker, PORT: "8301"}}
+    image: philo/graph-worker:latest
+    profiles: [graph]
+  gw3:
+    build: {context: ., args: {MODULE: graph-worker, PORT: "8301"}}
+    image: philo/graph-worker:latest
+    profiles: [graph]
+  graph-master:
+    build: {context: ., args: {MODULE: graph-master, PORT: "8300"}}
+    image: philo/graph-master:latest
+    profiles: [graph]
+    environment:
+      GRAPH_WORKERS: "http://gw1:8301,http://gw2:8301,http://gw3:8301"
+      GRAPH_TIMEOUT_MS: "2000"
+    ports: ["8300:8300"]
+    depends_on: [gw1, gw2, gw3]
