@@ -11,7 +11,7 @@ ARG MODULE
 ARG PORT=8080
 RUN useradd --system --uid 10001 app
 WORKDIR /app
-COPY --from=build /src/${MODULE}/target/*-1.0.0.jar app.jar
+COPY --from=build /src/${MODULE}/target/${MODULE}-1.0.0.jar app.jar
 USER app
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75"
 ENV PORT=${PORT}

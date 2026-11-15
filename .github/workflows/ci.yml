@@ -42,7 +42,7 @@ jobs:
             MODULE=${{ matrix.module }}
             PORT=${{ matrix.port }}
           push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/${{ github.repository_owner }}/philo-${{ matrix.module }}:latest
+          tags: ghcr.io/samiabarhili/philo-${{ matrix.module }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
   k8s-validate:
