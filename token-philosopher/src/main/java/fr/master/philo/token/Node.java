@@ -1,5 +1,7 @@
 package fr.master.philo.token;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +17,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * Jeton = (fork, epoch) ; epoch strictement croissant a chaque transfert => reception idempotente (doublons ignores).
  */
 public class Node {
+    private static final Logger log = LoggerFactory.getLogger(Node.class);
+
     public enum State { THINKING, HUNGRY, EATING }
     public interface Listener { void onEatStart(int id, int forkA, int forkB); void onEatEnd(int id, int forkA, int forkB); }
 
@@ -41,7 +45,7 @@ public class Node {
         this.id = id; this.n = n; this.tx = tx; this.sched = sched; this.eatMs = eatMs;
         this.thinkMinMs = thinkMinMs; this.thinkMaxMs = thinkMaxMs; this.maxMeals = maxMeals; this.listener = listener;
         holds = new boolean[n]; epoch = new long[n];
-        holds[id] = true;                              // jeton initial de la fourchette i chez Pi
+        holds[id] = true;                               // jeton initial de la fourchette i chez Pi
     }
 
     public int forkA() { return id; }
@@ -68,6 +72,7 @@ public class Node {
             state = State.HUNGRY;
             myTs = clock.tick();
             final long ts = myTs;
+            log.info("[P{}] HUNGRY (ts={}, holds=[{},{}])", id, ts, holds[forkA()], holds[forkB()]);
             for (int p = 0; p < n; p++) if (p != id) { final int to = p; out.add(() -> tx.sendRequest(to, ts, id)); }
             checkEat(out);
         } finally { lock.unlock(); }
@@ -81,7 +86,10 @@ public class Node {
         try {
             clock.update(ts);
             Long old = pending.get(from);
-            if (old == null || ts > old) pending.put(from, ts);   // un doublon (meme ts) ne change rien
+            if (old == null || ts > old) {
+                pending.put(from, ts);
+                log.debug("[P{}] RECV REQUEST from P{} (ts={}, clock={})", id, from, ts, clock.get());
+            }
             grant(out);
         } finally { lock.unlock(); }
         out.forEach(Runnable::run);
@@ -93,12 +101,19 @@ public class Node {
         boolean accepted = false;
         lock.lock();
         try {
-            if (ep > epoch[fork]) { epoch[fork] = ep; holds[fork] = true; accepted = true; }
+            if (ep > epoch[fork]) {
+                epoch[fork] = ep;
+                holds[fork] = true;
+                accepted = true;
+                log.info("[P{}] RECV TOKEN fork={} (epoch={}) from P{}", id, fork, ep, from);
+            } else {
+                log.debug("[P{}] IGNORE DUPLICATE TOKEN fork={} (epoch={} <= {}) from P{}", id, fork, ep, epoch[fork], from);
+            }
             checkEat(out);
             grant(out);
         } finally { lock.unlock(); }
         out.forEach(Runnable::run);
-        return accepted;       // false = doublon/retransmission deja traitee ; l'appelant repond quand meme 200 (ack)
+        return accepted;
     }
 
     /** Le demandeur `from` a fini son repas : on oublie sa demande (si c'est bien celle-la). */
@@ -107,7 +122,10 @@ public class Node {
         lock.lock();
         try {
             Long cur = pending.get(from);
-            if (cur != null && cur <= ts) pending.remove(from);
+            if (cur != null && cur <= ts) {
+                pending.remove(from);
+                log.debug("[P{}] RECV DONE from P{} (ts={})", id, from, ts);
+            }
             grant(out);
         } finally { lock.unlock(); }
         out.forEach(Runnable::run);
@@ -118,6 +136,7 @@ public class Node {
         if (state == State.HUNGRY && holds[forkA()] && holds[forkB()]) {
             state = State.EATING;
             final int a = forkA(), b = forkB();
+            log.info("[P{}] EATING START (forks=[{},{}], ts={})", id, a, b, myTs);
             if (listener != null) listener.onEatStart(id, a, b);
             sched.schedule(this::finishEating, eatMs, TimeUnit.MILLISECONDS);
         }
@@ -126,7 +145,7 @@ public class Node {
     private void grant(List<Runnable> out) {
         for (int f = 0; f < n; f++) {
             if (!holds[f]) continue;
-            if (state == State.EATING && needs(id, f, n)) continue;           // jamais cede en mangeant
+            if (state == State.EATING && needs(id, f, n)) continue;            // jamais cede en mangeant
             int best = -1; long bestTs = 0;
             for (Map.Entry<Integer, Long> e : pending.entrySet()) {
                 int r = e.getKey(); long ts = e.getValue();
@@ -136,7 +155,8 @@ public class Node {
             if (best == -1) continue;                                          // personne n'en veut : jeton conserve (paresseux)
             if (state == State.HUNGRY && needs(id, f, n) && higher(myTs, id, bestTs, best)) continue; // j'ai la priorite
             holds[f] = false; final long ep = ++epoch[f]; final int to = best, fork = f;
-            out.add(() -> tx.sendToken(to, fork, ep, id));                      // retransmis par le transport jusqu'a l'ack
+            log.info("[P{}] GRANT TOKEN fork={} (epoch={}) -> P{} (reqTs={})", id, fork, ep, to, bestTs);
+            out.add(() -> tx.sendToken(to, fork, ep, id));                       // retransmis par le transport jusqu'a l'ack
         }
     }
 
@@ -146,8 +166,10 @@ public class Node {
         try {
             if (state != State.EATING) return;
             if (listener != null) listener.onEatEnd(id, forkA(), forkB());
-            state = State.THINKING; meals.incrementAndGet();
+            state = State.THINKING;
+            int total = meals.incrementAndGet();
             final long ts = myTs; clock.tick();
+            log.info("[P{}] EATING END (meals={}, clock={})", id, total, clock.get());
             for (int p = 0; p < n; p++) if (p != id) { final int to = p; out.add(() -> tx.sendDone(to, id, ts)); }
             grant(out);
         } finally { lock.unlock(); }
