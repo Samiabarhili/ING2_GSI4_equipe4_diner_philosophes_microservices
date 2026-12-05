@@ -1,5 +1,5 @@
 # Dining Philosophers
-> Realized by Barhili Samia, Izza Nassim et Tirsane Maïssa 
+> Réalisé par Barhili Samia, Izza Nassim et Tirsane Maïssa 
 
 ## Prérequis
 - Java 21
@@ -32,3 +32,8 @@ mvn -pl philosopher-service spring-boot:run
 ```bash
 docker compose down
 ```
+
+## Ports / localhost
+- ZooKeeper : `localhost:2181`
+- Kafka : `localhost:9092`
+- Service philosophe : `http://localhost:8080`
