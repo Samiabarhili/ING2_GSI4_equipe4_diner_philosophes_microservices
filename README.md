@@ -1,6 +1,33 @@
-# Le dîner des philosophes en microservices — ING2 GSI4 (Équipe 4)
+# Dining Philosophers
 
-Java 21 · Spring Boot 4.1.3 · Maven multi-modules. 
+## Prérequis
+- Java 21
+- Maven 3.9+
+- Docker & Docker Compose
 
-[rapport.txt](./rapport.txt).
+## 1. Lancer l'infrastructure (Kafka & ZooKeeper)
+```bash
+docker compose up -d
+```
+## 2. Compiler et lancer les tests
 
+```bash
+# Tout compiler
+mvn -pl philosopher-service test-compile
+
+# Lancer les tests principaux (jetons, concurrence, ZooKeeper, Master–Worker)
+mvn -pl philosopher-service test -Dtest=TokenStateTest,TokenNodeTest,TokenProtocolConcurrencyTest,TokenIntegrationTest,TokenStrategyTest,ZooKeeperStrategyTest,MasterWorkerTest
+
+# Lancer le benchmark Master–Worker
+mvn -pl philosopher-service test -Dtest=DegreeBenchmarkTest
+```
+
+## 3. Lancer un nœud en local
+```bash
+mvn -pl philosopher-service spring-boot:run
+```
+
+## 4. Arrêter les conteneurs
+```bash
+docker compose down
+```
