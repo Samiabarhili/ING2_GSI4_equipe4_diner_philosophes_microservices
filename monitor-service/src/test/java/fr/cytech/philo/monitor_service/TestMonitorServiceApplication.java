@@ -1,11 +1,11 @@
-package fr.cytech.philo.monitor_service;
+package fr.cytech.philo.monitor;
 
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
 
+@SpringBootApplication
 public class TestMonitorServiceApplication {
-
-	public static void main(String[] args) {
-		SpringApplication.from(MonitorServiceApplication::main).with(TestcontainersConfiguration.class).run(args);
-	}
-
+    public static void main(String[] args) {
+        SpringApplication.run(MonitorServiceApplication.class, args);
+    }
 }

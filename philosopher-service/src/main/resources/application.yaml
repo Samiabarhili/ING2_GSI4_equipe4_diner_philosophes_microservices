@@ -1,3 +1,25 @@
+server:
+  port: 8080
 spring:
   application:
     name: philosopher-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        enable.idempotence: true
+philosopher:
+  id: ${PHILOSOPHER_ID:philo-0}
+  mode: ${PHILOSOPHER_MODE:spoiled}   # spoiled | naive | locked | token | zookeeper
+  think-min: 1000
+  think-max: 4000
+  eat-min: 500
+  eat-max: 2000
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

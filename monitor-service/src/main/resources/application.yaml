@@ -1,3 +1,21 @@
+server:
+  port: 8090
 spring:
   application:
     name: monitor-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: monitor
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+      properties:
+        spring.json.trusted.packages: fr.cytech.philo.common
+        spring.json.value.default.type: fr.cytech.philo.common.PhilosopherEvent
+        spring.json.use.type.headers: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

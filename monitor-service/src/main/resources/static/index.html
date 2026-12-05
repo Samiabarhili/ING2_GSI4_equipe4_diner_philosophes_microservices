@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Dîner des philosophes</title>
+<style>
+  body { font-family: sans-serif; margin: 2rem; }
+  #cards { display: flex; flex-wrap: wrap; gap: 1rem; }
+  .card { width: 150px; padding: 1rem; border-radius: 8px; color: #fff; text-align: center; }
+  .THINKING { background: #3b82f6; }
+  .HUNGRY   { background: #f59e0b; }
+  .EATING   { background: #16a34a; }
+  #log { margin-top: 1.5rem; font: 12px monospace; max-height: 240px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Dîner des philosophes</h1>
+<h2>Mangent simultanément : <span id="count">0</span> (max observé : <span id="max">0</span>)</h2>
+<div id="cards"></div>
+<div id="log"></div>
+<script>
+  const states = {};
+  let max = 0;
+  const MAP = { HUNGRY: 'HUNGRY', EATING: 'EATING', DONE: 'THINKING' };
+
+  function render() {
+    const cards = document.getElementById('cards');
+    cards.innerHTML = '';
+    Object.keys(states).sort().forEach(id => {
+      const d = document.createElement('div');
+      d.className = 'card ' + states[id];
+      d.textContent = id + ' : ' + states[id];
+      cards.appendChild(d);
+    });
+    const eating = Object.values(states).filter(s => s === 'EATING').length;
+    max = Math.max(max, eating);
+    document.getElementById('count').textContent = eating;
+    document.getElementById('max').textContent = max;
+  }
+
+  fetch('/api/state').then(r => r.json()).then(s => { Object.assign(states, s); render(); });
+
+  new EventSource('/api/stream').onmessage = m => {
+    const e = JSON.parse(m.data);
+    states[e.philosopherId] = MAP[e.type];
+    render();
+    const log = document.getElementById('log');
+    log.insertAdjacentText('afterbegin', `[${e.clock}] ${e.philosopherId} ${e.type}\n`);
+  };
+</script>
+</body>
+</html>

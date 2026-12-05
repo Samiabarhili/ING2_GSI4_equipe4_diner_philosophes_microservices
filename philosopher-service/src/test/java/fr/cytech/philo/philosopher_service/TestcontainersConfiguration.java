@@ -1,4 +1,4 @@
-package fr.cytech.philo.philosopher_service;
+package fr.cytech.philo.philosopher;
 
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;

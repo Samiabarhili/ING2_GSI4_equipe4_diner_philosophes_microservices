@@ -1,4 +1,4 @@
-package fr.cytech.philo.supervisor_service;
+package fr.cytech.philo.supervisor;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

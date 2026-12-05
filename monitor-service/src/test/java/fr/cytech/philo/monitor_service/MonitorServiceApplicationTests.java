@@ -1,4 +1,4 @@
-package fr.cytech.philo.monitor_service;
+package fr.cytech.philo.monitor;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
