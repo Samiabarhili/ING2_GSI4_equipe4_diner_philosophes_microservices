@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: philosopher-config
+data:
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+  ZOOKEEPER_CONNECT: "zookeeper:2181"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: philosopher-service
+spec:
+  selector:
+    app: philosopher-service
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: philosopher-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: philosopher-service
+  template:
+    metadata:
+      labels:
+        app: philosopher-service
+    spec:
+      containers:
+        - name: philosopher-service
+          image: ghcr.io/<ton-user>/dining-philosophers:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: philosopher-config
+          env:
+            - name: PHILOSOPHER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5

@@ -21,3 +21,16 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+  philosopher-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: philosopher-service
+    depends_on:
+      - zookeeper
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      PHILOSOPHER_ID: philo-0
