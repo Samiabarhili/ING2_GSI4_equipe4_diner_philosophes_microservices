@@ -1,4 +1,5 @@
 # Dining Philosophers
+> Realized by Barhili Samia, Izza Nassim et Tirsane Maïssa 
 
 ## Prérequis
 - Java 21
