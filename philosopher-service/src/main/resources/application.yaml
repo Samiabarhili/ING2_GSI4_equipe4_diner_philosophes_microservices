@@ -12,6 +12,10 @@ spring:
       properties:
         enable.idempotence: true
 philosopher:
+  index: ${PHILOSOPHER_INDEX:0}
+  total: ${PHILOSOPHER_TOTAL:5}
+  supervisor-url: ${SUPERVISOR_URL:http://localhost:8085}
+  retry-ms: 200
   id: ${PHILOSOPHER_ID:philo-0}
   mode: ${PHILOSOPHER_MODE:spoiled}   # spoiled | naive | locked | token | zookeeper
   think-min: 1000

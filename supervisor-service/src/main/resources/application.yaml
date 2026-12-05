@@ -1,3 +1,13 @@
+server:
+  port: 8085
 spring:
   application:
     name: supervisor-service
+supervisor:
+  forks: ${SUPERVISOR_FORKS:5}
+  naive-delay-ms: ${SUPERVISOR_NAIVE_DELAY_MS:0}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
