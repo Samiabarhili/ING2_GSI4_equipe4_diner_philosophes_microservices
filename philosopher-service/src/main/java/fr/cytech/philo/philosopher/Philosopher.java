@@ -48,9 +48,10 @@ public class Philosopher {
 
                 events.emit(EventType.EATING);                     // MANGER
                 sleepRandom(props.eatMin(), props.eatMax());
-
+                
+                events.emit(EventType.DONE); 
                 strategy.releaseForks();
-                events.emit(EventType.DONE);                       // retour à la pensée
+                      // retour à la pensée
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

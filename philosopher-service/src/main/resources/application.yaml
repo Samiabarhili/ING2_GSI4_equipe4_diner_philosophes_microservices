@@ -17,8 +17,7 @@ philosopher:
   supervisor-url: ${SUPERVISOR_URL:http://localhost:8085}
   retry-ms: 200
   id: ${PHILOSOPHER_ID:philo-0}
-  mode: ${PHILOSOPHER_MODE:spoiled}   # spoiled | naive | locked | token | zookeeper
-  think-min: 1000
+  mode: ${PHILOSOPHER_MODE:spoiled}   # spoiled | naive | pair-unlocked | token | zookeeper  think-min: 1000
   think-max: 4000
   eat-min: 500
   eat-max: 2000
@@ -27,3 +26,4 @@ management:
     web:
       exposure:
         include: health,prometheus
+zookeeper-url: ${ZOOKEEPER_URL:localhost:2181}
