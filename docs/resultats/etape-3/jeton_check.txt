@@ -1,0 +1,4 @@
+Repas par philosophe : {0: 20, 1: 19, 2: 21, 3: 21, 4: 22}
+Paires qui partagent une fourchette : [(0, 2), (0, 3), (1, 3), (1, 4), (2, 4)]
+Max de mangeurs simultanés : 2
+RÉSULTAT : OK, aucune fourchette partagée en même temps
