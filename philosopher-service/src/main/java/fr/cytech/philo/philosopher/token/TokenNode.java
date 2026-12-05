@@ -2,7 +2,7 @@ package fr.cytech.philo.philosopher.token;
 
 import fr.cytech.philo.philosopher.PhilosopherProperties;
 import fr.cytech.philo.philosopher.token.ProtocolMessages.*;
-import java.util.ArrayList;
+//import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
