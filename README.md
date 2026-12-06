@@ -1,5 +1,8 @@
 # Dining Philosophers
-> Réalisé par Barhili Samia, Izza Nassim et Tirsane Maïssa 
+> Réalisé par Barhili Samia, Izza Nassim et Tirsane Maïssa
+
+## Rapport
+- [Rapport - Dining Philosophers](Rapport%20_%20dining_philosophers.pdf)
 
 ## Prérequis
 - Java 21
